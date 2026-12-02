@@ -1,0 +1,74 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Carris speed and events</title>
+<style>
+:root{--bg:#f7f7f4;--card:#fff;--ink:#1f1f1e;--mut:#64635f;--line:#e3e2dc;--or:#eb6834;--bl:#2a78d6;--mid:#e9e8e2;--band:#d9d8d2}
+@media(prefers-color-scheme:dark){:root{--bg:#171716;--card:#20201f;--ink:#f1f0ec;--mut:#a5a49d;--line:#363633;--or:#e06a3a;--bl:#3987e5;--mid:#3a3a37;--band:#3a3a37}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif}
+main{max-width:1160px;margin:0 auto;padding:24px 20px 60px}h1{font-size:25px;margin:0 0 4px}h2{font-size:18px;margin:34px 0 4px}p{margin:4px 0 12px;color:var(--mut);max-width:76ch}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}.grid{display:grid;gap:16px;grid-template-columns:1fr 1fr}.sim{display:grid;gap:16px;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}
+@media(max-width:860px){.grid,.sim{grid-template-columns:1fr}}
+.ctl{display:flex;flex-wrap:wrap;gap:12px 18px;align-items:end;margin-bottom:12px}label{font-size:13px;color:var(--mut);display:block}select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink)}
+input[type=range]{width:100%;accent-color:var(--or)}.tl{flex:1 1 280px}.kp{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}.kp div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;color:var(--mut);font-size:13px}.kp b{display:block;font-size:25px;color:var(--ink);font-weight:600}
+@media(max-width:700px){.kp{grid-template-columns:1fr 1fr}}
+svg{width:100%;height:auto;display:block}svg text{fill:var(--mut);font-size:12px}.lab{fill:var(--ink)}.ax{stroke:var(--line)}.zero{stroke:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 6px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:500}
+.scroll{max-height:400px;overflow:auto}#tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;border-radius:6px;font-size:13px;display:none;z-index:9;max-width:260px}
+.note{font-size:13px;color:var(--mut);margin-top:8px}.warn{border-left:3px solid var(--or);padding-left:9px}.leg{display:flex;gap:16px;font-size:13px;color:var(--mut);margin:2px 0 6px;flex-wrap:wrap}.leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+</style></head><body><main>
+<h1>How events slow Carris buses</h1><p>Lisbon, August to November 2024. Bus commercial speed (stops included, terminal layover excluded), 12 football matches at Estádio da Luz and three long events.</p>
+<div class="kp" id="kp"></div>
+<h2>Match simulator</h2><p>Expected speed on each 500 m segment within 2 km of the stadium, with and without a match. Pick a day, a kick-off time and move through the evening.</p>
+<div class="card"><div class="ctl">
+<div><label for="day">Day</label><select id="day"><option>Wednesday</option><option>Saturday</option><option>Sunday</option></select></div>
+<div><label for="ko">Kick-off</label><select id="ko"><option>18:00</option><option selected>20:00</option><option>20:30</option><option>20:45</option></select></div>
+<div><label for="rt">Route</label><select id="rt"></select></div>
+<div><label for="mode">Show</label><select id="mode"><option value="c">Speed change</option><option value="m">Speed with match</option><option value="n">Speed without match</option></select></div>
+<div class="tl"><label for="tt" id="tl"></label><input id="tt" type="range" min="-8" max="7" step="1" value="4"></div></div>
+<div class="sim"><div><svg id="map" viewBox="-2350 -2350 4700 4700" role="img" aria-label="Map of simulated speed by segment"></svg><div class="leg" id="mleg"></div></div>
+<div><div id="sumr"></div><div class="scroll"><table id="rtab"></table></div></div></div>
+<p class="note warn" id="simnote"></p></div>
+<h2>Before and after kick-off</h2><div class="card"><div class="leg"><span><i style="background:var(--or)"></i>Mean of 12 matches</span><span><i style="background:var(--band)"></i>95% range of placebo days</span></div><svg id="prof" viewBox="0 0 900 290"></svg></div>
+<div class="grid" style="margin-top:16px"><div class="card"><b>By distance from the stadium (%)</b><div class="leg"><span><i style="background:var(--bl)"></i>Arrival</span><span><i style="background:var(--or)"></i>Departure</span></div><svg id="ring" viewBox="0 0 520 300"></svg></div>
+<div class="card"><b>Each match</b><div class="scroll"><table id="mtab"></table></div><p class="note">Effect on speed within 1.5 km, against a 4–8 km control zone. On 23 November the control zone itself slowed by about 25% at arrival, so that arrival value (+9.4%) is not credible.</p></div></div>
+<h2>Long events</h2><p>Circle around the venue against the same days in other weeks. p compares with 60 random places in the city.</p>
+<div class="grid"><div class="card"><table id="ltab"></table></div><div class="card"><label for="lev">Effect by hour of day</label><select id="lev"></select><svg id="lp" viewBox="0 0 520 260"></svg></div></div>
+<h2>Prediction on unseen matches</h2><p>Mean absolute error (km/h) within 1.5 km, each match left out of training together with three days on either side.</p><div class="card"><table id="modt"></table></div>
+</main><div id="tip"></div>
+<script>const D=/*DATA*/;
+const $=i=>document.getElementById(i),tip=$('tip');
+const show=(e,h)=>{tip.innerHTML=h;tip.style.display='block';tip.style.left=Math.min(e.clientX+14,innerWidth-230)+'px';tip.style.top=(e.clientY+14)+'px'},hide=()=>tip.style.display='none';
+const NS='http://www.w3.org/2000/svg';function el(p,t,a,txt){const x=document.createElementNS(NS,t);for(const k in a)x.setAttribute(k,a[k]);if(txt!=null)x.textContent=txt;p.appendChild(x);return x}
+const hov=(x,h)=>{x.addEventListener('mousemove',e=>show(e,h));x.addEventListener('mouseleave',hide)};
+const f1=x=>(x>0?'+':'')+x.toFixed(1)+'%',hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+$('kp').innerHTML=[['−10.5%','Arrival: speed in the 2 h before kick-off'],['−20.9%','Departure: 1.5 to 3.5 h after kick-off'],['332 + 193','Vehicle-minutes lost per match, arrival + departure'],['−38%','Departure error on unseen matches vs. historical mean']].map(([a,b])=>`<div><b>${a}</b>${b}</div>`).join('');
+const routes=[...new Set(D.seg.map(s=>s.r))].sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));$('rt').innerHTML='<option value="">All routes</option>'+routes.map(r=>`<option>${r}</option>`).join('');
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)),mix=(a,b,t)=>{a=hex(a);b=hex(b);return`rgb(${a.map((x,i)=>Math.round(x+(b[i]-x)*t))})`};
+const col=(v,m)=>{if(m==='c'){const t=Math.min(Math.abs(v)/40,1);return mix(css('--mid'),css(v<0?'--or':'--bl'),Math.max(t,.06))}return mix(css('--mid'),css('--bl'),Math.min(Math.max((v-5)/25,0),1))};
+function sim(){const sc=D.scen[$('day').value+'|'+$('ko').value],k=+$('tt').value,[h,mi]=$('ko').value.split(':').map(Number),ko=h*60+mi,slot=Math.floor((ko+k*30+15)/30)*30,rt=$('rt').value,m=$('mode').value,a=sc.t[k];
+$('tl').textContent=`Time ${hm(slot)}–${hm(slot+30)}  (${slot-ko>=0?'+':'−'}${hm(Math.abs(slot-ko))} from kick-off)`;
+const M=$('map');M.innerHTML='';for(const r of[500,1000,1500,2000]){el(M,'circle',{r,fill:'none',class:'ax','stroke-width':8,'stroke-dasharray':'40 40'});el(M,'text',{x:0,y:-r-25,'text-anchor':'middle',style:'font-size:95px'},r/1000+' km')}
+if(!a){el(M,'text',{x:0,y:0,'text-anchor':'middle',style:'font-size:140px'},'After midnight: no estimate');$('sumr').textContent='';$('rtab').innerHTML='';return}
+let n0=0,n1=0,agg={};const order=D.seg.map((s,i)=>i).filter(i=>a[i]&&(!rt||D.seg[i].r===rt));
+order.sort((x,y)=>Math.abs(a[x][1]-a[x][0])/a[x][0]-Math.abs(a[y][1]-a[y][0])/a[y][0]);
+for(const i of order){const s=D.seg[i],[n,v]=a[i],ch=(v/n-1)*100,c=m==='c'?ch:m==='m'?v:n;const L=el(M,'polyline',{points:s.g.map(p=>p[0]+','+(-p[1])).join(' '),fill:'none',stroke:col(c,m),'stroke-width':rt?62:44,'stroke-linecap':'round','stroke-linejoin':'round'});
+hov(L,`<b>Route ${s.r}</b>, direction ${s.d}, segment ${s.b}<br>${n.toFixed(1)} → ${v.toFixed(1)} km/h (${f1(ch)})<br>${(s.dl/1000).toFixed(1)} km from the stadium`);
+if(s.dl<1500){n0+=1/n;n1+=1/v}const key=s.r+' · dir '+s.d;const g=agg[key]||(agg[key]=[0,0,0]);g[0]+=30/n;g[1]+=30/v;g[2]++}
+el(M,'circle',{r:60,fill:css('--ink')});el(M,'text',{x:95,y:45,style:'font-size:120px',class:'lab'},'Luz');
+$('mleg').innerHTML=m==='c'?`<span><i style="background:var(--or)"></i>−40% or worse</span><span><i style="background:var(--mid)"></i>no change</span><span><i style="background:var(--bl)"></i>+40%</span>`:`<span><i style="background:var(--mid)"></i>5 km/h</span><span><i style="background:var(--bl)"></i>30 km/h</span>`;
+$('sumr').innerHTML=n0?`<b style="font-size:24px">${f1((n0/n1-1)*100)}</b><p>mean speed change within 1.5 km${rt?', route '+rt:''}</p>`:'<p>No segment within 1.5 km</p>';
+const R=Object.entries(agg).filter(x=>x[1][2]>=2).sort((x,y)=>(y[1][1]-y[1][0])-(x[1][1]-x[1][0]));
+$('rtab').innerHTML='<tr><th>Route</th><th>Normal, min</th><th>Match, min</th><th>Extra, min</th></tr>'+R.map(([k,g])=>`<tr><td>${k}</td><td>${g[0].toFixed(1)}</td><td>${g[1].toFixed(1)}</td><td>${(g[1]-g[0]>=0?'+':'−')+Math.abs(g[1]-g[0]).toFixed(1)}</td></tr>`).join('');
+$('simnote').textContent=(sc.seen?'':'This day and kick-off combination did not occur in the data, so it is an extrapolation. ')+'Model estimate (gradient boosting with the match calendar), dry weather at 18 °C. It is conservative for departure: about −15% on average against −20.9% measured, partly because segments are weighted equally. Crowd size is not an input because its effect is not supported by the 12 matches. Minutes cover only the modelled segments within 2 km.'}
+for(const i of['day','ko','rt','mode'])$(i).onchange=sim;$('tt').oninput=sim;matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{sim();charts()});
+function charts(){{const S=$('prof'),P=D.profile;S.innerHTML='';const x=h=>60+(h+5)/8.5*820,y=v=>20+(18-v)/56*230;for(const v of[10,0,-10,-20,-30]){el(S,'line',{x1:60,x2:880,y1:y(v),y2:y(v),class:v?'ax':'zero'});el(S,'text',{x:52,y:y(v)+4,'text-anchor':'end'},v+'%')}
+el(S,'polygon',{points:P.h.map((h,i)=>x(h)+','+y(P.hi[i])).concat(P.h.map((h,i)=>x(h)+','+y(P.lo[i])).reverse()).join(' '),fill:'var(--band)',opacity:.6});el(S,'line',{x1:x(0),x2:x(0),y1:10,y2:y(-38),class:'zero','stroke-dasharray':'4 4'});el(S,'text',{x:x(0)+6,y:20},'kick-off');
+el(S,'polyline',{points:P.h.map((h,i)=>x(h)+','+y(P.m[i])).join(' '),fill:'none',stroke:'var(--or)','stroke-width':2});P.h.forEach((h,i)=>{hov(el(S,'circle',{cx:x(h),cy:y(P.m[i]),r:5,fill:'var(--or)'}),`${h>=0?'+':''}${h} h: ${f1(P.m[i])}<br>placebo ${P.lo[i]} to ${P.hi[i]}%`);if(h%1===0)el(S,'text',{x:x(h),y:282,'text-anchor':'middle'},(h>0?'+':'')+h+' h')})}
+{const S=$('ring');S.innerHTML='';const y=v=>24-v*5.6;el(S,'line',{x1:30,x2:510,y1:y(0),y2:y(0),class:'zero'});D.rings.forEach((r,i)=>{const cx=70+i*78;[['arrival',-26,'--bl'],['departure',2,'--or']].forEach(([k,o,c])=>{const v=r[k];hov(el(S,'rect',{x:cx+o,y:v<0?y(0):y(v),width:24,height:Math.max(Math.abs(v)*5.6,1),rx:3,fill:`var(${c})`}),`${r.r} m, ${k}: ${f1(v)}`);el(S,'text',{x:cx+o+12,y:v<0?y(v)+14:y(v)-4,'text-anchor':'middle',class:'lab'},v.toFixed(0))});el(S,'text',{x:cx,y:290,'text-anchor':'middle'},r.r.split('-').map(z=>z/1000).join('–')+' km')})}
+$('mtab').innerHTML='<tr><th>Match</th><th>Arrival</th><th>Departure</th></tr>'+D.matches.map(m=>`<tr><td>${m.date.slice(8)+'/'+m.date.slice(5,7)} ${m.opp}</td><td>${f1(m.arrival)}</td><td>${f1(m.departure)}</td></tr>`).join('');
+const LN={'Web Summit (11-14 nov)':'Web Summit, all baselines','Web Summit, baza doar dupa 25 nov':'Web Summit, vs 25–28 Nov','Web Summit, baza dinainte de 21 oct':'Web Summit, vs before 21 Oct','MEO Kalorama (29-31 aug)':'MEO Kalorama'};const ln=n=>LN[n]||(n.includes('weekend')?'Feira da Luz, weekends':'Feira da Luz, working days');
+$('ltab').innerHTML='<tr><th>Event</th><th>Effect</th><th>p</th><th>Days</th></tr>'+D.long.map(l=>`<tr><td>${ln(l.n)}</td><td>${f1(l.e)}</td><td>${l.p.toFixed(2)}</td><td>${l.days}</td></tr>`).join('');
+if(!$('lev').options.length){$('lev').innerHTML=Object.keys(D.longp).map(n=>`<option value="${n}">${ln(n)}</option>`).join('');$('lev').value='Web Summit, baza doar dupa 25 nov';$('lev').onchange=charts}
+{const S=$('lp');S.innerHTML='';const a=D.longp[$('lev').value],w=470/a.length,y=v=>60-v*7;for(const v of[5,0,-10,-20]){el(S,'line',{x1:40,x2:512,y1:y(v),y2:y(v),class:v?'ax':'zero'});el(S,'text',{x:36,y:y(v)+4,'text-anchor':'end'},v+'%')}a.forEach(([h,v],i)=>{hov(el(S,'rect',{x:42+i*w,y:v<0?y(0):y(v),width:w-4,height:Math.max(Math.abs(v)*7,1),rx:3,fill:v<0?'var(--or)':'var(--bl)'}),`${h}:00 ${f1(v)}`);el(S,'text',{x:42+i*w+(w-4)/2,y:252,'text-anchor':'middle'},h)})}
+const MN={'Istoric +tip zi+ora':'Historical mean','RandomForest B':'Random Forest + match calendar','GradBoost A':'Boosting, no event data','GradBoost B':'Boosting + match calendar','GradBoost C':'+ Vodafone and Waze'};
+const g=(m,z)=>D.models.find(x=>x.m===m&&x.z===z);$('modt').innerHTML='<tr><th>Model</th><th>Arrival</th><th>Departure</th><th>Departure bias</th></tr>'+Object.keys(MN).map(k=>`<tr><td>${MN[k]}</td><td>${g(k,'sosire <1.5km').mae.toFixed(2)}</td><td>${g(k,'plecare <1.5km').mae.toFixed(2)}</td><td>${g(k,'plecare <1.5km').bias.toFixed(2)}</td></tr>`).join('')}
+sim();charts();</script></body></html>

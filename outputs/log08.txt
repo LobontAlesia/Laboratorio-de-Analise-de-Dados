@@ -1,0 +1,77 @@
+T1 820805 270672
+                         MAE   RMSE     R2         subset
+Medie globala          5.336  7.228 -0.001  toata reteaua
+Istoric linie+tronson  3.458  4.855  0.548  toata reteaua
+Istoric +tip zi+ora    3.226  4.619  0.591  toata reteaua
+GradBoost A            3.056  4.367  0.635  toata reteaua
+GradBoost B            3.090  4.430  0.624  toata reteaua
+GradBoost C            3.057  4.371  0.634  toata reteaua
+RandomForest B         3.158  4.526  0.607  toata reteaua
+                         MAE   RMSE     R2               subset
+Medie globala          4.982  6.474 -0.004  meci <1.5km (n=255)
+Istoric linie+tronson  4.304  5.974  0.145  meci <1.5km (n=255)
+Istoric +tip zi+ora    4.343  5.829  0.186  meci <1.5km (n=255)
+GradBoost A            3.992  5.242  0.342  meci <1.5km (n=255)
+GradBoost B            3.678  4.939  0.415  meci <1.5km (n=255)
+GradBoost C            3.416  4.534  0.507  meci <1.5km (n=255)
+RandomForest B         4.089  5.674  0.229  meci <1.5km (n=255)
+T2 1135706 12
+2024-08-17
+2024-08-24
+2024-09-05
+2024-09-08
+2024-09-14
+2024-09-28
+2024-10-02
+2024-10-23
+2024-10-27
+2024-10-30
+2024-11-10
+2024-11-23
+zona                   plecare <1.5km  sosire <1.5km  zi intreaga
+model                                                            
+GradBoost A                      4.57           3.49         2.67
+GradBoost B                      3.30           2.91         2.56
+GradBoost C                      3.42           2.97         2.55
+Istoric +tip zi+ora              5.34           3.95         2.97
+Istoric linie+tronson            4.77           4.29         3.38
+Medie globala                    5.13           4.89         4.64
+RandomForest B                   4.06           3.32         2.73
+zona                   plecare <1.5km  sosire <1.5km  zi intreaga
+model                                                            
+GradBoost A                      2.85           2.02         0.48
+GradBoost B                      0.26           0.23         0.04
+GradBoost C                      0.38           0.42         0.01
+Istoric +tip zi+ora              3.66           2.43         0.56
+Istoric linie+tronson            0.46           2.42        -0.16
+Medie globala                    0.38           2.21        -0.19
+RandomForest B                   1.05           1.09         0.17
+            Medie globala  Istoric linie+tronson  Istoric +tip zi+ora  GradBoost A  GradBoost B  GradBoost C  RandomForest B
+d                                                                                                                           
+2024-08-17           4.80                   4.47                 5.41         4.05         3.08         3.28            3.81
+2024-08-24           4.74                   4.44                 5.27         4.15         3.22         3.43            3.83
+2024-09-05           5.50                   4.95                 5.41         4.37         3.20         3.25            4.21
+2024-09-08           4.87                   4.53                 5.01         4.43         3.07         3.08            3.69
+2024-09-14           4.81                   4.55                 4.88         3.90         2.93         2.92            3.70
+2024-09-28           4.98                   4.69                 5.16         3.99         3.19         3.12            3.89
+2024-10-02           5.14                   4.65                 5.12         4.69         3.16         3.28            3.79
+2024-10-23           5.39                   5.15                 5.98         5.37         3.52         3.71            4.24
+2024-10-27           5.50                   4.96                 5.24         4.84         3.64         3.90            4.57
+2024-10-30           4.85                   4.45                 4.92         4.31         3.08         3.30            3.73
+2024-11-10           5.08                   5.35                 6.60         6.01         3.83         3.67            4.64
+2024-11-23           5.15                   4.95                 5.68         4.55         3.44         3.64            4.29
+b_ud           2.088
+y              0.526
+x              0.443
+dist_luz       0.373
+b_u            0.298
+ko             0.043
+bin            0.040
+wz_delay       0.032
+wz_jams        0.025
+wz_closures    0.015
+dtype: float64
+
+real	70m38.942s
+user	0m0.015s
+sys	0m0.016s

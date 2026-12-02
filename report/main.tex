@@ -1,0 +1,698 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[english]{babel}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{figures/}}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parskip}{4pt plus 1pt}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,frame=single,rulecolor=\color{gray!50},columns=fullflexible}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{Impact of Events on the Commercial Speed of Carris Buses}\\[4pt]
+\large LxDataLab Challenge 04\_23 --- a CRISP-DM study of football matches and long-duration events in Lisbon}
+% TODO: replace with the real names, numbers and course
+\author{Author One \and Author Two \and Author Three}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We measure how large events change the commercial speed of Carris buses in Lisbon, following CRISP-DM. Four months of vehicle positions (August--November 2024, about 40 million raw records) are matched to the GTFS routes and combined with Vodafone mobile-device counts, Waze congestion, EMEL road restrictions and weather. For twelve football matches at Est\'adio da Luz we compare observed travel time with the time expected on the same 500~m segment and half-hour, corrected by a control zone 4--8~km away and tested on placebo days. Within 1.5~km of the stadium, speed falls by 10.5\% in the two hours before kick-off (95\% CI 5.9--14.6\%) and by 20.9\% after the match (18.7--23.7\%); the post-match fall appears in all twelve matches. It reaches 40\% within 500~m and vanishes beyond 2~km. Web Summit lowers speed by 9--12\% through the working day, Feira da Luz weekends are associated with $-15\%$, and MEO Kalorama shows no measurable effect. A gradient-boosting model that knows only the match calendar reduces the post-match error on unseen matches by 38\% relative to the historical mean. We state which results are robust and which are not.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\section{Introduction}
+Large events concentrate thousands of people in a small area for a short time. Buses share that area with cars, pedestrians and road closures, so their \emph{commercial speed} (distance travelled divided by time, including stops) is expected to fall. The LxDataLab challenge 04\_23 asks for two comparisons:
+\begin{enumerate}[label=(\alph*)]
+  \item the commercial speed of two routes on a football match day at Est\'adio da Luz, against the same weekday of the previous and following week;
+  \item the commercial speed of routes crossing areas with longer events, against the weeks before and after;
+\end{enumerate}
+and suggests including data on traffic restrictions and congestion.
+
+A plain before/after comparison answers the question literally but leaves two weaknesses: a single control day is noisy, and city-wide changes (weather, school term, timetable) are confounded with the event. We therefore report the literal comparison \emph{and} a design with several control days, a control zone and placebo tests.
+
+\section{Related work}
+Planned special events are a recognised source of non-recurrent demand and congestion. Kwoczek et al.~\cite{kwoczek2014} model congestion around planned events and describe two waves, one before and one after the event. Pereira et al.~\cite{pereira2015} and Rodrigues et al.~\cite{rodrigues2017} show that event information obtained in advance improves predictions of public-transport use. Our outcome is different (bus speed rather than demand) but the two-wave pattern and the value of calendar information are directly testable here.
+
+The closest previous work is the LxDataLab study by Alvarez~\cite{alvarez2025}, which addressed the same challenge with September--October 2023 data. It computed speed from GPS positions, trained an LSTM and a Random Forest (reported $R^2\approx0.65$ on an 80/20 split) and found an average difference of about 3\% on match days, without strong statistical evidence. Table~\ref{tab:compare} summarises what we do differently. Because data, period and unit of analysis differ, the figures of the two studies are not directly comparable; Section~\ref{sec:bench} brings the predictive part closer by using the same unit (the trip) and the same kind of model.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lYY}
+\toprule
+ & Alvarez (2025) & This work\\
+\midrule
+Data & 2 months, GPS, EMEL, Waze, Vodafone & 4 months, plus GTFS and weather\\
+Speed & distance between GPS points & distance along the GTFS route, terminal layover excluded\\
+Unit & trajectory / day average & segment of 500 m $\times$ 30 min, aligned to kick-off\\
+Comparison & previous and next week & the same, plus several control days, control zone and placebo\\
+Events & football (99 routes pooled) & 12 matches and 3 long events, by distance, hour and route\\
+Validation & 80/20 split & whole days and whole matches never seen in training\\
+\bottomrule
+\end{tabularx}
+\caption{Methodological differences from the previous study.}
+\label{tab:compare}
+\end{table}
+
+\section{Methodology: CRISP-DM}
+We follow the six CRISP-DM phases~\cite{wirth2000}: business understanding (Section~\ref{sec:bu}), data understanding (\ref{sec:du}), data preparation (\ref{sec:dp}), modelling (\ref{sec:mo}), evaluation (\ref{sec:ev}) and deployment (\ref{sec:de}). Figure~\ref{fig:pipe} shows the resulting pipeline. The process was iterative: for example, the Vodafone peaks found during data understanding revealed a match (Portugal--Scotland, 8 September) that was missing from our first list.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e1_pipeline.png}
+\caption{Data pipeline, from the six sources to the four products.}
+\label{fig:pipe}
+\end{figure}
+
+\subsection*{Tools, and why no spatial database}
+The previous study loaded the data into PostgreSQL/PostGIS because they did not fit in memory. We perform the equivalent spatial operations (projection of a point on a route, distances along a line, assignment of points to cells) with NumPy and DuckDB over Parquet files, in a local metric projection centred on Lisbon. At city scale the local approximation is adequate for the 60~m and 500~m tolerances used here, and the pipeline needs no database server: about 40 million positions are ingested in roughly half a minute and matched in four minutes on a laptop with about 7~GB of RAM. Python~3.13, DuckDB, pandas, NumPy, scikit-learn and Matplotlib were used.
+
+\section{Business understanding}\label{sec:bu}
+\textbf{Stakeholders.} Carris (timetables, vehicles, control room), EMEL and the municipality (road restrictions, bus priority), and event organisers.
+
+\textbf{Objective.} Quantify how much time buses lose, \emph{where}, \emph{when} and \emph{on which routes}, and determine whether the loss can be anticipated.
+
+\textbf{Hypotheses.}
+\begin{itemize}
+  \item[H1] Speed near the stadium falls before and after a match.
+  \item[H2] The fall grows with the size of the crowd.
+  \item[H3] The fall decreases with distance from the stadium.
+  \item[H4] Long-duration events show a different temporal pattern from matches.
+\end{itemize}
+
+\textbf{Success criteria.} (i) An effect that is clearly distinguishable from placebo days; (ii) a spatially and temporally located effect that can guide operations; (iii) a model that beats the historical mean on events it has not seen.
+
+\section{Data understanding}\label{sec:du}
+\subsection{Sources}
+Table~\ref{tab:sources} lists the sources and Figure~\ref{fig:avail} their availability.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+Source & Content & Usable period\\
+\midrule
+Carris GPS & 40.3 M raw positions, one every $\sim$60 s; up to $\sim$690 vehicles per day & 1 Aug--30 Nov\\
+GTFS & 9 timetable versions: routes, shapes, stops & 1 Aug--30 Nov\\
+Vodafone & device counts per 5 min in 3\,743 cells & 13 Aug--30 Nov\\
+Waze & congestion (levels 1--4) and blocked roads (level 5) & 1 Aug--2 Oct; Nov\\
+EMEL & 15\,054 rows of road restrictions & until 17 Oct\\
+Weather & hourly temperature, rain, wind (Open-Meteo~\cite{openmeteo}) & 1 Aug--30 Nov\\
+\bottomrule
+\end{tabularx}
+\caption{Data sources.}
+\label{tab:sources}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f1_availability.png}
+\caption{Availability of each source. Triangles mark the 12 matches; white ticks mark days with GPS gaps.}
+\label{fig:avail}
+\end{figure}
+
+\subsection{Quality findings}\label{sec:quality}
+The audit changed the analysis in several ways:
+\begin{itemize}
+  \item \textbf{Time zone.} Carris and Vodafone timestamps are in UTC. Comparison with scheduled departures showed a one-hour shift in summer and none in winter. All sources were converted to Lisbon time.
+  \item \textbf{Duplicates.} About 4.5\% of Carris rows on a sample day repeated the same vehicle, time and trip with another direction or status.
+  \item \textbf{Vodafone aggregates.} Fifteen extra cells (identifiers 9999x) do not exist in the reference grid and appear to be area aggregates; they were removed to avoid double counting.
+  \item \textbf{Vodafone is an index.} The sum over cells around the stadium reaches 135\,000, above its capacity, probably because a device can be counted in several cells. We never treat it as a head count.
+  \item \textbf{Waze.} The October file is truncated and is excluded from 3 to 31 October. In the files for August to October, level 5 (blocked road) makes up about 73\% of rows, so it is kept apart from real congestion. Volumes are unusually high on 16--20 September and 10--15 November.
+  \item \textbf{EMEL.} The last record was created on 17 October 2024 and no later export exists. After that date, a zero does not mean that there were no restrictions.
+  \item \textbf{GPS gaps.} 12 and 18 September, 3, 5 and 15 October, and 5 and 6 November. A coverage indicator removes the affected half-hours from the causal and predictive analyses.
+\end{itemize}
+
+\subsection{Carris GPS}
+The fields are described in Table~\ref{tab:fcarris}.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+Field & Meaning & Use\\
+\midrule
+trip\_id & trip identifier, also the key to GTFS & route matching\\
+route\_number & public route number & checked against GTFS\\
+last\_updated & time of the position (UTC) & time\\
+status & active or inactive & audit only\\
+current\_status & vehicle status code & not used\\
+route\_id, direction\_id, direction & route variant and direction & replaced by GTFS\\
+stop\_id, current\_stop\_sequence & stop reported by the vehicle & search window\\
+entity\_id & vehicle & link building\\
+longitude, latitude & position & projection\\
+\bottomrule
+\end{tabularx}
+\caption{Fields of the Carris data.}
+\label{tab:fcarris}
+\end{table}
+
+The four months contain 40\,311\,750 rows, 823 vehicles, 128\,626 trip identifiers and 110 routes. Missing values are rare: 838 in \emph{route\_number} and 3\,227 in \emph{stop\_id}, none in the other fields examined; 2.7\% of rows are marked inactive. The daily volume (Figure~\ref{fig:daily}) shows the weekly cycle, the summer reduction and the gaps of Section~\ref{sec:quality}. Most consecutive positions are about 60~s apart, with smaller groups at 30 and 90~s. Figure~\ref{fig:gpsmap} compares the raw positions of one day with the links kept after matching.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e4_daily.png}
+\caption{Left: positions per day after de-duplication. Right: time between consecutive matched positions.}
+\label{fig:daily}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e2_gps_maps.png}
+\caption{All data of 12 November: raw positions and midpoints of matched links.}
+\label{fig:gpsmap}
+\end{figure}
+
+\subsection{GTFS}
+Nine timetable versions were used, because routes and trip identifiers change during the period (27 August, 2, 9 and 14 September, 30 October and 1 November). More than 99\% of GPS rows before the last week of October matched a GTFS trip; with the version of 31 October the figure is 98--99\% for the rest of the period. Figure~\ref{fig:trip} shows one trip and its position along the route.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e3_trip.png}
+\caption{One trip of route 767 on 12 November: positions over the GTFS route, and distance along the route in time.}
+\label{fig:trip}
+\end{figure}
+
+\subsection{Vodafone}
+The grid has 3\,743 cells, each with six measures every five minutes; we use C1 (distinct devices), C5 (entries) and C6 (exits). C1 has mean 278, median 148 and 95th percentile 997; 2.9\% of the values are zero. The distribution is very skewed, with a maximum far above its usual values (Figure~\ref{fig:vodmap}). Between 15 and 19 November about 146 cells are missing.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e10_vodafone.png}
+\caption{Left: mean devices per cell at midday on working days, September--November. Right: stadium index on 10 November and on the Sundays before and after (dashed: kick-off).}
+\label{fig:vodmap}
+\end{figure}
+
+\subsection{Waze}
+Each row is a congested or blocked stretch with geometry, level, speed, length and delay. After removing 3--31 October, 6\,935\,993 rows remain, of which 73\% are blocked roads (level 5, no speed) and 1\,883\,495 are real congestion, with a median speed of 6.5~km/h and a median length of 337~m. The hourly profile has two peaks, at 8--9~h and 17--18~h (local time), the same in September and November, which confirms the time conversion (Figure~\ref{fig:waze}).
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e9_waze.png}
+\caption{Waze: distribution of levels, congestion (levels 1--4) by local hour, and rows per day.}
+\label{fig:waze}
+\end{figure}
+
+\subsection{EMEL}
+The file has 15\,054 rows for 11\,664 restrictions. Works and loading dominate; events are a minority, with 341 restrictions (Figure~\ref{fig:emel}). Most restrictions are lane narrowing or parking, not closures. Records created per month fall to 442 in October because the export ends on the 17th. A restriction may have several periods, so the same event can appear in several rows; periods were de-duplicated. Figure~\ref{fig:emelwaze} maps restrictions and congestion: both concentrate in the centre.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e7_emel.png}
+\caption{EMEL: reasons, types of restriction and records created per month in 2024 (October, in orange, is partial).}
+\label{fig:emel}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e8_emel_waze_maps.png}
+\caption{Spatial distribution on 500 m squares, logarithmic scale: EMEL restrictions (number) and Waze jams of levels 1--4 (jam--half-hours).}
+\label{fig:emelwaze}
+\end{figure}
+
+\subsection{Normal rhythm of the network}
+Figure~\ref{fig:heat} shows the normal rhythm of the network: working-day speed is lowest at 17--18~h (about 12~km/h) and the weekend is faster through most of the day. Any event effect has to be measured against this pattern. Overall speed is 15.5~km/h for buses and 10.5~km/h for trams; trams are excluded from the event analysis.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f2_heatmap.png}
+\caption{Mean bus commercial speed by weekday and hour, September--November, excluding matches and holidays.}
+\label{fig:heat}
+\end{figure}
+
+Trip speed is unimodal, with a median of 15.5~km/h (mean 16.0, standard deviation 4.8) over the 836\,643 complete trips, trams included; the median trip lasts 36 minutes over a route of about 10~km. The weekend distribution is shifted to the right (Figure~\ref{fig:trips}). Figure~\ref{fig:dspeed} shows that August is faster than the following months, which is why August is only compared with August.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e5_trips.png}
+\caption{Commercial speed of complete bus trips: distribution, and percentiles by departure hour on working days.}
+\label{fig:trips}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{e6_daily_speed.png}
+\caption{Daily network speed, buses only.}
+\label{fig:dspeed}
+\end{figure}
+
+\subsection{Relations between variables}
+Figure~\ref{fig:corr} gives rank correlations at segment level for 14 August to 1 October, when all sources are available. Speed is negatively related to the number of devices ($-0.42$), Waze jams ($-0.36$) and active EMEL restrictions ($-0.32$), and almost unrelated to rain ($-0.04$). These are associations: dense areas have more people, more jams and more works \emph{and} slower buses at all times, which is the reason for comparing each segment with itself.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.82\textwidth]{e11_corr.png}
+\caption{Spearman correlations between speed and context variables, random sample of 400\,000 rows.}
+\label{fig:corr}
+\end{figure}
+
+\subsection{Events}
+Figure~\ref{fig:vod} shows that the 12 match days are separated from every other day by the Vodafone index alone. Match times and attendances were collected from public sources (Table~\ref{tab:matches}). Days with a crowd at the other large stadium, Alvalade, were also detected in this way and combined with a list of known Sporting home matches, so that they are not used as controls.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f3_vodafone.png}
+\caption{Daily peak of the Vodafone index around Est\'adio da Luz (13 August to 30 November).}
+\label{fig:vod}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llllr}
+\toprule
+Date & Kick-off & Opponent & Competition & Attendance\\
+\midrule
+17 Aug & 20:30 & Casa Pia & Liga & 58\,926\\
+24 Aug & 20:30 & Estrela da Amadora & Liga & n/a\\
+5 Sep & 19:45 & Croatia & Nations League & 57\,675\\
+8 Sep & 19:45 & Scotland & Nations League & 59\,894\\
+14 Sep & 20:30$^{*}$ & Santa Clara & Liga & 60\,145\\
+28 Sep & 20:30 & Gil Vicente & Liga & 58\,965\\
+2 Oct & 20:00 & Atl\'etico Madrid & Champions League & 62\,028\\
+23 Oct & 20:00 & Feyenoord & Champions League & 61\,687\\
+27 Oct & 18:00 & Rio Ave & Liga & n/a\\
+30 Oct & 20:15 & Santa Clara & Ta\c{c}a da Liga & n/a\\
+10 Nov & 20:45 & FC Porto & Liga & 63\,342\\
+23 Nov & 20:45 & Estrela da Amadora & Ta\c{c}a de Portugal & n/a\\
+\bottomrule
+\end{tabular}
+\caption{Matches at Est\'adio da Luz~\cite{benfica,espncro,espnsco,espnporto,tacaliga,sportsmole}; n/a: no reliable figure found. $^{*}$Sources disagree on this time; 20:30 is consistent with the Vodafone peak.}
+\label{tab:matches}
+\end{table}
+
+\section{Data preparation}\label{sec:dp}
+\subsection{Route matching and commercial speed}
+Each GPS point is projected on the GTFS shape of its trip. The search is limited to a window around the reported stop sequence, so that routes passing twice through the same street are not confused. A point is accepted if it lies within 60~m of the route; pairs of consecutive points 10--240~s apart define a link with distance $\Delta d$ along the route and duration $\Delta t$. Links above 80~km/h and those within 150~m of either terminal (layover) are removed. The speed of any group of links is
+\begin{equation}
+v=\frac{\sum \Delta d}{\sum \Delta t},
+\end{equation}
+so stops are included, and averages are always computed from sums and never as means of speeds. Between 92\% and 94\% of points were matched in each month (Table~\ref{tab:qa}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+Month & Points & Matched & Complete trips kept & Network speed (km/h)\\
+\midrule
+August & 9\,085\,688 & 93.6\% & 87.9\% & 16.4\\
+September & 9\,230\,694 & 92.6\% & 82.5\% & 15.1\\
+October & 10\,302\,495 & 93.0\% & 81.4\% & 14.6\\
+November & 9\,579\,391 & 92.0\% & 80.5\% & 15.0\\
+\bottomrule
+\end{tabular}
+\caption{Route-matching quality. Network speed includes trams. A complete trip covers 80--105\% of the route, has no gap above 10~min and a speed of 3--60~km/h.}
+\label{tab:qa}
+\end{table}
+
+The core of the matching is the projection on the route, restricted by the reported stop:
+\begin{lstlisting}[language=Python]
+lo, hi = stop_dist[max(j-2, 0)] - 200, stop_dist[j+2] + 200   # window (m)
+u    = clip(((px-ax)*dx + (py-ay)*dy) / l2, 0, 1)             # position in segment
+dist = hypot(px - ax - u*dx, py - ay - u*dy)                  # distance to segment
+m    = argmin(dist)                                           # nearest segment
+d    = cum[m] + u[m]*sqrt(l2[m])                              # metres along the route
+\end{lstlisting}
+Small backward movements (down to $-50$~m, GPS noise) are kept with their sign, so that noise does not bias the sums. As a result 0.04\% of the rows of the analytical table have a negative speed; the predictive models use only rows between 1 and 70~km/h.
+
+\subsection{Analytical table}
+The final table has one row per route, direction, 500~m segment and half-hour: 10.9 million rows (statistics in Table~\ref{tab:desc}), 122 days and 110 routes, with no duplicated keys. A further 836\,643 complete trips are stored separately. Context features are attached by place and time:
+\begin{itemize}
+  \item \textbf{crowd}: devices in the Vodafone cell, their ratio to the median for that cell, day type and half-hour, and the stadium index;
+  \item \textbf{congestion}: Waze jams of levels 1--4 and blocked roads in the 500~m square, left empty (not zero) where there are no data;
+  \item \textbf{restrictions}: active EMEL records, events and cuts, in the same square;
+  \item \textbf{calendar}: weekday, holiday, match, minutes to kick-off and timetable version;
+  \item \textbf{weather} and \textbf{GPS coverage}.
+\end{itemize}
+Vodafone values exist for 98\% of rows after 14 August; EMEL and Waze gaps follow Section~\ref{sec:du}. The pipeline uses DuckDB and Parquet so that it runs on a laptop with about 7~GB of RAM.
+
+\section{Modelling}\label{sec:mo}
+\subsection{Expected travel time and difference-in-differences}\label{sec:did}
+For segment $s$ and half-hour $h$ on a match day, the expected time is the distance run multiplied by the pace (time per metre) observed on control days:
+\begin{equation}
+\hat t_{s,h}=d_{s,h}\cdot\frac{\sum_{c} t_{s,h,c}}{\sum_{c} d_{s,h,c}} .
+\end{equation}
+Control days have the same weekday, lie within $\pm28$ days, and exclude days with a match at Luz, a crowd at Alvalade, holidays and slots with poor GPS coverage; August is compared only with August. A fixed composition of segments prevents a change in the mix of routes from being read as a change in speed. With $R=\sum\hat t/\sum t$ (below 1 means slower than expected), the effect is
+\begin{equation}
+\mathrm{effect}=\left(\frac{R_{\text{near}}}{R_{\text{far}}}-1\right)\times100\% ,
+\end{equation}
+where near is $<1.5$~km from the stadium and far is 4--8~km. Vehicle-minutes lost are computed as $\sum t_{\text{near}}-\sum\hat t_{\text{near}}/R_{\text{far}}$.
+
+Four windows relative to kick-off were used: arrival ($-2$~h to 0), during (0 to $+1.5$~h), departure ($+1.5$ to $+3.5$~h) and a placebo window ($-6$ to $-4$~h).
+
+\textbf{Inference.} Only 12 events exist, so the match is the unit. Confidence intervals bootstrap the matches. Placebo days (non-match days of the same weekday) receive exactly the same calculation with leave-one-out controls, and the mean of the 12 effects is compared with 5\,000 random draws of 12 placebo days. With 7--16 placebo days per match, no single match can reach $p<0.05$; the joint test is the relevant one.
+
+\subsection{Long-duration events}
+The same index is applied to event days against baseline days of the same day type (Table~\ref{tab:long}), in a circle around the venue and with the same far zone. The spatial placebo repeats the calculation at 60 random places in the city on the same days and gives $p$ as the share of places with an equal or larger fall; its minimum possible value is $1/61\approx0.016$.
+
+\subsection{Predictive models}
+The target is the speed of a segment in a half-hour, with errors weighted by observed time. We compare a global mean, two historical means (the stronger uses route, direction, segment, day type and half-hour), a Random Forest~\cite{breiman2001} and histogram gradient boosting~\cite{friedman2001,sklearn} with three feature sets:
+\begin{itemize}
+  \item[A] location, calendar, weather and historical speed;
+  \item[B] A plus match calendar (minutes to kick-off), known in advance;
+  \item[C] B plus Vodafone and Waze in the same half-hour, i.e.\ real-time estimation, not forecasting.
+\end{itemize}
+Historical means are computed only from training days. Two tests are used: \textbf{T1}, training to 31 October and testing on November over a sample of the whole network; and \textbf{T2}, leave-one-match-out within 2~km of the stadium, removing the match and the three days on each side. T2 measures generalisation to a new match but uses later matches in training, so T1 is the strictly temporal test. Hyper-parameters were not tuned.
+
+\section{Evaluation}\label{sec:ev}
+\subsection{The literal question: two routes, week before and after}
+We chose routes 767 and 750. They are the first and third most frequent routes around the stadium and pass less than 60~m from it; route 703, second in frequency, passes 225~m away. Figure~\ref{fig:lit} compares the match with the same weekday of the previous and next week for three matches: 2~October and 10~November, whose control days are clean, and 23~November, where the following Saturday (30~November) had a crowd at Alvalade and should be read with caution. Departure speed is lower on every match day. On 10~November (Benfica--FC Porto) route 767 fell from 16.9 (before) and 18.2 (after) to 11.2~km/h, and route 750 from 23.6 and 23.4 to 16.8~km/h. Before kick-off, route 767 on that day changed little (14.9 against 15.4), while on 2~October route 750 fell from 15.3 to 9.6~km/h.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f9_routes_weeks.png}
+\caption{Commercial speed of routes 767 and 750 within 1.5 km of the stadium: week before, match day and week after.}
+\label{fig:lit}
+\end{figure}
+
+\subsection{Effect of the twelve matches}
+Table~\ref{tab:main} gives the main result; per-match values are in Table~\ref{tab:permatch}.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+Window & Mean effect & 95\% CI & Matches $<0$ & $p$ (joint) & Veh.-min lost\\
+\midrule
+Placebo ($-6$ to $-4$ h) & $-0.4\%$ & $[-3.1,\ 2.7]$ & 7/12 & 0.33 & $-3$\\
+Arrival ($-2$ h to kick-off) & $-10.5\%$ & $[-14.6,\ -5.9]$ & 11/12 & $<0.001$ & 332\\
+During & $-2.6\%$ & $[-5.0,\ 0.3]$ & 10/12 & $<0.001$ & 43\\
+Departure ($+1.5$ to $+3.5$ h) & $-20.9\%$ & $[-23.7,\ -18.7]$ & 12/12 & $<0.001$ & 193\\
+\bottomrule
+\end{tabular}
+\caption{Effect on bus speed within 1.5 km of the stadium (DiD against 4--8 km). Vehicle-minutes are per match. For ``during'', the confidence interval includes zero although the joint placebo test rejects, so we treat it as weak evidence.}
+\label{tab:main}
+\end{table}
+
+The profile in Figure~\ref{fig:prof} shows the two waves described in the literature: a moderate one before kick-off and a sharp one after the final whistle, centred on 2--3~h after kick-off ($-29\%$ and $-31\%$), with the placebo mean on zero throughout. \textbf{H1 is supported.}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.95\textwidth]{f4_profile.png}
+\caption{Speed change within 1.5 km around kick-off. The grey band is the 95\% range of individual placebo days.}
+\label{fig:prof}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f5_matches.png}
+\caption{Effect per match, with and without the control zone.}
+\label{fig:match}
+\end{figure}
+
+Figure~\ref{fig:match} also exposes an anomaly. On 23~November the arrival effect is positive ($+9.4\%$) because the far zone itself slowed by about 25\%, from a cause we could not identify; without the control zone the effect is $-18.1\%$. The match is kept in the mean. A similar slowing of the far zone explains the $+12.9\%$ in the placebo window of 2~October.
+
+\subsection{Where: distance and routes}
+\begin{figure}[H]\centering
+\includegraphics[width=.85\textwidth]{f6_rings.png}
+\caption{Mean effect by distance from the stadium.}
+\label{fig:rings}
+\end{figure}
+The effect decays steadily from $-40\%$ within 500~m to $-5\%$ at 1.5--2~km at departure, and is absent beyond 2~km (Figure~\ref{fig:rings}). \textbf{H3 is supported}, and the far zone is a reasonable control because it is outside the affected area. The map in Figure~\ref{fig:map} shows that the loss is concentrated in the streets immediately around the stadium.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.72\textwidth]{f8_map.png}
+\caption{Speed against expectation during departure, 300 m cells with data for at least 6 of the 12 matches. Descriptive: not corrected by the control zone. The star is the stadium.}
+\label{fig:map}
+\end{figure}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.9\textwidth]{e12_distance_time.png}
+\caption{Speed against expectation by distance and time from kick-off, 12 matches pooled. Descriptive: not corrected by the control zone; the colour scale is cut at $\pm50\%$ and cells with less than 30 vehicle-minutes are blank.}
+\label{fig:disttime}
+\end{figure}
+
+Figure~\ref{fig:disttime} combines the two dimensions: the arrival wave occupies the two hours before kick-off and the departure wave the third hour after it, and both fade beyond about 1~km to 1.5~km.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.8\textwidth]{f7_routes.png}
+\caption{Average vehicle-minutes lost per match, by route, within 1.5 km. Only routes with at least 8 matches in both windows.}
+\label{fig:routes}
+\end{figure}
+Routes 767 and 703 account for the largest losses (108 and 84 vehicle-minutes per match), followed by 729, 726 and 750 (Figure~\ref{fig:routes}).
+
+\subsection{Does crowd size matter?}
+Within the 12 matches, larger Vodafone peaks tend to go with larger losses, but the rank correlation is not significant: $\rho=-0.55$, $p=0.06$ at arrival and $\rho=-0.31$, $p=0.32$ at departure. The matches are similar in size and few in number. \textbf{H2 is not supported by these data.}
+
+\subsection{Robustness}
+The conclusions do not depend on the choice of zones (Table~\ref{tab:rob}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrr}
+\toprule
+Specification & Placebo window & Arrival & Departure\\
+\midrule
+Main: $<1.5$ km vs 4--8 km & $-0.4$ & $-10.5$ & $-20.9$\\
+Control zone 2--4 km & $-1.9$ & $-11.5$ & $-21.0$\\
+Near zone $<1$ km & $-0.4$ & $-16.8$ & $-28.6$\\
+Near zone $<2$ km & $-0.5$ & $-6.8$ & $-15.5$\\
+\bottomrule
+\end{tabular}
+\caption{Mean effect (\%) over 12 matches under alternative definitions. With the 2--4 km control zone, all 12 matches are negative at both arrival and departure.}
+\label{tab:rob}
+\end{table}
+
+\subsection{Long-duration events}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{Yrrrrl}
+\toprule
+Event (radius) & Event days & Base days & Effect & $p$ (space) & Reading\\
+\midrule
+Web Summit, all baselines (1.5 km) & 4 & 10 & $-9.0\%$ & 0.02 & robust\\
+\quad base 25--28 Nov only & 4 & 4 & $-11.6\%$ & 0.02 & \\
+\quad base before 21 Oct & 4 & 7 & $-12.2\%$ & 0.02 & \\
+Feira da Luz, weekends (0.8 km) & 4 & 6 & $-15.0\%$ & 0.02 & association\\
+Feira da Luz, working days & 9 & 16 & $-5.1\%$ & 0.11 & not significant\\
+MEO Kalorama (1.5 km) & 3 & 5 & $+2.0\%$ & 0.89 & no effect\\
+\bottomrule
+\end{tabularx}
+\caption{Long events. Match days are removed from both event and baseline days.}
+\label{tab:long}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f10_long.png}
+\caption{Effect by hour of day. Web Summit uses the 25--28 November baseline.}
+\label{fig:long}
+\end{figure}
+
+\textbf{H4 is supported descriptively}: Web Summit lowers speed through most of the day, with peaks at 10--11~h and 17--18~h (up to $-23\%$), while a match acts in two short waves (Figure~\ref{fig:long}). Traffic restrictions in Parque das Na\c{c}\~oes were reported from 21 October to 20 November~\cite{websummit}, so ``before'' is not entirely clean; the three baselines agree in sign and size. Feira da Luz coincides with the start of the school year, has few usable weekend days and lies close to the stadium: we describe an association, not a cause. MEO Kalorama, whose centre was located from EMEL records and Vodafone counts, shows no measurable effect in the windows studied.
+
+\subsection{Predictive performance}
+Figure~\ref{fig:models} and Table~\ref{tab:t2} show the results of test T2.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f11_models.png}
+\caption{Test T2: error on unseen matches within 1.5 km.}
+\label{fig:models}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrr}
+\toprule
+ & \multicolumn{2}{c}{Arrival} & \multicolumn{2}{c}{Departure} & Whole day, $<2$ km\\
+Model & MAE & Bias & MAE & Bias & MAE ($R^2$)\\
+\midrule
+Historical mean & 3.95 & 2.43 & 5.34 & 3.66 & 2.97 (0.54)\\
+Random Forest B & 3.32 & 1.09 & 4.06 & 1.05 & 2.73 (0.62)\\
+Boosting A & 3.49 & 2.02 & 4.57 & 2.85 & 2.67 (0.64)\\
+Boosting B & \textbf{2.91} & 0.23 & \textbf{3.30} & 0.26 & 2.56 (0.67)\\
+Boosting C & 2.97 & 0.42 & 3.42 & 0.38 & \textbf{2.55} (0.67)\\
+\bottomrule
+\end{tabular}
+\caption{Test T2 (km/h). Positive bias: speed overestimated.}
+\label{tab:t2}
+\end{table}
+
+The historical mean overestimates post-match speed by 3.7~km/h. Adding the match calendar (B) cuts the departure error by 38\% and nearly removes the bias. The gain over the historical mean averages 2.1~km/h per match (95\% CI 1.9--2.3), and the gain of B over A is 1.3~km/h (1.1--1.5); both hold for all 12 matches (Figure~\ref{fig:bym}). Vodafone and Waze do not improve on the calendar in T2.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.9\textwidth]{f12_by_match.png}
+\caption{Departure error for each unseen match.}
+\label{fig:bym}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrr}
+\toprule
+Model & Whole network & Match windows, $<1.5$ km ($n=255$)\\
+\midrule
+Historical mean & 3.23 & 4.34\\
+Random Forest B & 3.16 & 4.09\\
+Boosting A & \textbf{3.06} & 3.99\\
+Boosting B & 3.09 & 3.68\\
+Boosting C & 3.06 & \textbf{3.42}\\
+\bottomrule
+\end{tabular}
+\caption{Test T1 (temporal, November): MAE in km/h.}
+\label{tab:t1}
+\end{table}
+
+The temporal test agrees near the stadium (Table~\ref{tab:t1}), but the subset has only 255 rows from two matches. Across the network, event features give no improvement: the effect is local, so the benefit is local. The most important predictors in permutation analysis (last T2 fold, 23 November) are the historical speed, then position and distance to the stadium (Figure~\ref{fig:imp}). Minutes to kick-off rank low because the error is computed over the whole day, whereas its effect is confined to the match windows.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.78\textwidth]{e14_importance.png}
+\caption{Permutation importance of the features of model C, last T2 fold.}
+\label{fig:imp}
+\end{figure}
+
+\subsection{Benchmark at trip level}\label{sec:bench}
+Segment speeds in half-hours are noisier than trip speeds, so the errors above should not be read against the 2.03~km/h reported in the previous study, whose unit is the trajectory. For a closer comparison we trained a Random Forest with 100 trees on 386\,028 complete bus trips of September and October 2024, with route, direction, departure time, weekday, weekend flag, holiday flag and route length as features, and evaluated it on three splits (Table~\ref{tab:bench}, Figure~\ref{fig:bench}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+ & MAE & MSE & $R^2$ & MAPE\\
+\midrule
+Alvarez (2025), Random Forest & 2.03 & 9.98 & 0.65 & --\\
+Ours, random 80/20 & 1.43 & 3.79 & 0.83 & 9.3\%\\
+Ours, unseen days & 1.40 & 3.70 & 0.83 & 9.6\%\\
+Ours, last two weeks of October & 1.42 & 3.81 & 0.82 & 9.4\%\\
+\bottomrule
+\end{tabular}
+\caption{Trip-level prediction. The previous study reports a MAPE of 32--33\% for its LSTM and none for the Random Forest.}
+\label{tab:bench}
+\end{table}
+
+\begin{figure}[H]\centering
+\includegraphics[width=.75\textwidth]{e13_benchmark.png}
+\caption{Trip-level error of the Random Forest and of the historical mean (route, direction, weekend, hour).}
+\label{fig:bench}
+\end{figure}
+
+The comparison has limits: the year differs, the previous study modelled a subset of 12 routes, and the cleaning is not the same. The historical mean alone reaches $R^2=0.81$, so most of the difference probably comes from a better-defined speed (route matching, layover removed) rather than from the model. The random split gives nearly the same error as whole unseen days, so at trip level it does not inflate the result.
+
+
+\section{Discussion}
+\subsection{Findings}
+The four hypotheses have the following status: H1 and H3 supported, H4 supported descriptively, H2 not supported. Two messages should be kept apart. The \emph{intensity} of the loss is greatest after the match ($-20.9\%$, against $-10.5\%$ before it), near the stadium and within about two hours, reaching about $-30\%$ in the worst half-hours and $-40\%$ within 500~m. The \emph{total} vehicle time lost is nevertheless larger before kick-off (332 against 193 vehicle-minutes per match); on the two Wednesday matches of 2 and 23~October the arrival loss is about 1\,000 vehicle-minutes each. An effect this local is diluted when averaged over a whole day and many routes.
+
+\subsection{Limitations}
+\begin{itemize}
+  \item Twelve matches, and one edition of each long event.
+  \item Waze is missing for most of October and EMEL after 17 October, so restrictions could not be fully controlled for the later events. Both are used as context, and since an event can itself cause congestion, they are not causal controls.
+  \item Some control days are few (two for the August matches) or affected by timetable changes; the main cases were chosen for clean controls.
+  \item Diverted buses fall outside the route matching. On 2 October, 89\% of points near the stadium could be used, against 91--94\% on the control days, so the effect may be underestimated.
+  \item An EMEL period is treated as active from its start to its end.
+  \item Weather is observed, not forecast; model hyper-parameters were not tuned; T2 is not a strictly temporal test.
+  \item The far zone can be hit by unrelated events (23 November, 2 October).
+\end{itemize}
+
+\section{Deployment}\label{sec:de}
+The results suggest actions that Carris, EMEL and the municipality can evaluate. They are proposals derived from the observed pattern; their effect has not been tested here.
+\begin{enumerate}
+  \item \textbf{Timetable padding by window and place.} Use the event calendar to add running time to routes 767, 703, 729, 726 and 750 in the two affected windows, within 1.5~km of the stadium.
+  \item \textbf{Two windows, two reasons.} Plan bus priority and control-room attention within 1~km for the departure window (1.5 to 3.5~h after kick-off), where each bus is slowed most, and for the two hours before kick-off on working days, where the total loss is largest.
+  \item \textbf{Calendar-based estimates.} Model B needs the match calendar and weather forecast, not telecom data, so it is simple to run. It should be retrained as matches accumulate and checked against a moving baseline.
+  \item \textbf{Conference plan.} For Web Summit, adapt service at 10--11~h and 17--18~h.
+  \item \textbf{Data.} A complete and continuous EMEL and Waze archive would allow restrictions to be separated from congestion.
+\end{enumerate}
+\subsection{Prototype: dashboard and match simulator}
+We built a self-contained HTML dashboard (Figure~\ref{fig:dash}) that needs no server. It shows the measured effects and includes a simulator: the user selects weekday, kick-off time and half-hour, and Model~B returns the expected speed with and without a match on 404 route segments within 2~km, with the extra minutes per route and direction. Day and kick-off combinations that did not occur in the data are flagged as extrapolations.
+
+Two choices follow from the evidence. Crowd size is not an input, because H2 is not supported. The weather is fixed (dry, 18~$^\circ$C). Averaged over the simulated combinations that did occur, the simulator gives $-10.5\%$ at arrival, equal to the measured mean, but only $-15.0\%$ at departure against $-20.9\%$ measured. It is therefore conservative after the match, partly because it weights segments equally instead of by bus traffic, and its departure figures should not be read as the full effect.
+
+\begin{figure}[H]\centering
+\includegraphics[width=\textwidth]{f13_dashboard.png}
+\caption{Dashboard: simulated speed change on a Wednesday match, 2 hours after a 20:00 kick-off.}
+\label{fig:dash}
+\end{figure}
+
+\section{Conclusion}
+We examined 12 matches and three long events with four months of Lisbon data. Matches at Est\'adio da Luz reduce bus speed by 10.5\% before kick-off and 20.9\% after it, within 1.5~km; the second effect occurs in all matches, and both survive changes of definition and are located in space and time. Web Summit has a consistent effect of 9--12\%, whereas Kalorama has none that we can measure. A model with the match calendar removes most of the systematic error of historical averages on matches it has not seen. Further work should add more matches, a complete traffic record and a controlled evaluation of the proposed measures.
+
+\appendix
+\section{Reproducibility}
+The steps below regenerate all tables and figures from the raw files. Random seeds are fixed, but the order of rows read by DuckDB in parallel can vary, so model errors may differ slightly between runs. The figures in this report come from the stored outputs.
+\begin{lstlisting}
+python src/01_ingest.py          # CSV to Parquet, de-duplication, local time
+python src/02_mapmatch.py        # GPS to GTFS route, trips and links
+python src/03_context.py         # Vodafone, Waze, EMEL, weather at 30 min
+python src/04_panel.py           # analytical table
+python src/05_audit.py           # quality checks
+python src/06_causal_matches.py  # part (a)
+python src/07_long_events.py     # part (b)
+python src/08_models.py          # predictive models (about 70 minutes)
+python src/09_figures.py         # figures
+python src/10_dashboard_data.py  # simulator data and dashboard/index.html
+python src/11_trip_level_benchmark.py
+python src/12_eda_figures.py
+\end{lstlisting}
+
+\section{Descriptive statistics of the analytical table}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Variable & Mean & Std & 25\% & Median & 75\% & Max\\
+\midrule
+Speed (km/h) & 18.6 & 9.8 & 11.9 & 16.6 & 22.9 & 80.0\\
+Distance run (m) & 791 & 441 & 474 & 682 & 1\,033 & 6\,747\\
+Time (s) & 188 & 151 & 92 & 138 & 244 & 8\,703\\
+Trips in cell & 1.6 & 0.8 & 1 & 1 & 2 & 9\\
+Distance to Luz (m) & 4\,502 & 1\,888 & 3\,135 & 4\,717 & 5\,973 & 9\,788\\
+Devices (C1) & 519 & 560 & 168 & 351 & 681 & 123\,646\\
+Crowd ratio & 1.01 & 0.49 & 0.84 & 1.00 & 1.15 & 227\\
+Waze jams & 1.4 & 2.9 & 0 & 0 & 2 & 39\\
+Waze delay (s) & 239 & 610 & 0 & 0 & 205 & 37\,074\\
+EMEL restrictions & 2.0 & 4.4 & 0 & 1 & 2 & 56\\
+Temperature ($^\circ$C) & 20.4 & 4.4 & 17.4 & 20.1 & 22.9 & 36.9\\
+Rain (mm/h) & 0.06 & 0.50 & 0 & 0 & 0 & 19.2\\
+\bottomrule
+\end{tabular}
+\caption{Random sample of 1 million rows (route--direction--segment--half-hour). The mean of row speeds is higher than the network speed because rows are unweighted.}
+\label{tab:desc}
+\end{table}
+
+\section{Per-match effects}
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrr}
+\toprule
+ & \multicolumn{2}{c}{Arrival} & \multicolumn{2}{c}{Departure}\\
+Match & Effect & Veh.-min & Effect & Veh.-min\\
+\midrule
+17 Aug, Casa Pia & $-7.7$ & $148$ & $-19.8$ & $151$\\
+24 Aug, Estrela da Amadora & $-4.8$ & $86$ & $-18.4$ & $136$\\
+5 Sep, Croatia & $-14.2$ & $541$ & $-20.3$ & $228$\\
+8 Sep, Scotland & $-11.4$ & $222$ & $-16.4$ & $139$\\
+14 Sep, Santa Clara & $-11.7$ & $214$ & $-19.5$ & $151$\\
+28 Sep, Gil Vicente & $-9.2$ & $188$ & $-18.5$ & $151$\\
+2 Oct, Atl\'etico Madrid & $-22.3$ & $1\,004$ & $-21.5$ & $249$\\
+23 Oct, Feyenoord & $-21.0$ & $960$ & $-23.8$ & $247$\\
+27 Oct, Rio Ave & $-11.7$ & $244$ & $-22.6$ & $366$\\
+30 Oct, Santa Clara & $-7.7$ & $347$ & $-14.9$ & $177$\\
+10 Nov, FC Porto & $-13.6$ & $202$ & $-33.5$ & $184$\\
+23 Nov, Estrela da Amadora & $9.4$ & $-173$ & $-22.1$ & $136$\\
+\bottomrule
+\end{tabular}
+\caption{Effect (DiD, \%) and vehicle-minutes lost within 1.5 km.}
+\label{tab:permatch}
+\end{table}
+
+\begin{thebibliography}{99}
+\bibitem{alvarez2025} S. Alvarez. \emph{Impacto de eventos na velocidade comercial dos autocarros da Carris}. LxDataLab challenge report, 2025.
+\bibitem{wirth2000} R. Wirth and J. Hipp. CRISP-DM: Towards a standard process model for data mining. In \emph{Proc. 4th Int. Conf. on the Practical Applications of Knowledge Discovery and Data Mining}, 2000.
+\bibitem{kwoczek2014} S. Kwoczek, S. Di Martino and W. Nejdl. Predicting and visualizing traffic congestion in the presence of planned special events. \emph{Journal of Visual Languages \& Computing}, 25(6):973--980, 2014.
+\bibitem{pereira2015} F. C. Pereira, F. Rodrigues and M. Ben-Akiva. Using data from the web to predict public transport arrivals under special events scenarios. \emph{Journal of Intelligent Transportation Systems}, 19(3):273--288, 2015.
+\bibitem{rodrigues2017} F. Rodrigues, S. S. Borysov, B. Ribeiro and F. C. Pereira. A Bayesian additive model for understanding public transport usage in special events. \emph{IEEE Transactions on Pattern Analysis and Machine Intelligence}, 39(11), 2017.
+\bibitem{breiman2001} L. Breiman. Random forests. \emph{Machine Learning}, 45:5--32, 2001.
+\bibitem{friedman2001} J. H. Friedman. Greedy function approximation: a gradient boosting machine. \emph{Annals of Statistics}, 29(5):1189--1232, 2001.
+\bibitem{sklearn} F. Pedregosa et al. Scikit-learn: Machine learning in Python. \emph{Journal of Machine Learning Research}, 12:2825--2830, 2011.
+\bibitem{openmeteo} Open-Meteo. Historical Weather API. \url{https://open-meteo.com}.
+\bibitem{benfica} Wikiwand. 2024--25 S.L. Benfica season. \url{https://wikiwand.com/en/articles/2024%E2%80%9325_S.L._Benfica_season}.
+\bibitem{espncro} ESPN. Portugal v Croatia, 5 September 2024. \url{https://global.espn.com/football/match/_/gameId/698888/croatia-portugal}.
+\bibitem{espnsco} Football Web Pages. Portugal v Scotland, 8 September 2024. \url{https://www.footballwebpages.co.uk/match/2024-2025/nations-league/portugal/scotland/488658}.
+\bibitem{espnporto} ESPN. Benfica v FC Porto, 10 November 2024. \url{https://global.espn.com/football/match/_/gameId/712698/fc-porto-benfica}.
+\bibitem{tacaliga} Not\'icias ao Minuto. Benfica--Santa Clara, Ta\c{c}a da Liga, October 2024. \url{https://www.noticiasaominuto.com/desporto/2660167/benfica-santa-clara-aguias-repetem-formula-da-estreia-rumo-a-final-four}.
+\bibitem{sportsmole} Sports Mole. Benfica v Estrela Amadora, Ta\c{c}a de Portugal, November 2024. \url{https://www.sportsmole.co.uk/football/taca-de-portugal/benfica-vs-estrela-amadora_game_217403.html}.
+\bibitem{websummit} Not\'icias ao Minuto. Web Summit arranca e complica tr\^ansito, 11 November 2024. \url{https://www.noticiasaominuto.com/pais/2667748/web-summit-arranca-e-complica-transito-eis-os-condicionamentos-esperados}.
+\end{thebibliography}
+\end{document}
